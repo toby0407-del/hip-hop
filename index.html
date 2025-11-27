@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Project OOOOO - Jumping Jacks AI</title>
+    
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: #000;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* 影片與 Canvas 容器 */
+        .camera-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        video {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* 鏡像 */
+        }
+
+        canvas {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1); /* Canvas 也要鏡像 */
+        }
+
+        /* UI 層 (懸浮在影像上) */
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        /* 頂部資訊 */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .title-badge {
+            background: rgba(0, 0, 0, 0.6);
+            color: #03dac6;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 0.9rem;
+            border: 1px solid #03dac6;
+            backdrop-filter: blur(4px);
+        }
+
+        .status-badge {
+            background: rgba(0, 0, 0, 0.6);
+            color: #ffb74d;
+            padding: 5px 12px;
+            border-radius: 15px;
+            font-size: 0.8rem;
+        }
+
+        /* 中央計數器 */
+        .counter-container {
+            align-self: center;
+            text-align: center;
+            margin-bottom: 20%; /* 稍微偏上，避免擋住腳 */
+        }
+
+        #countDisplay {
+            font-size: 8rem;
+            font-weight: 900;
+            color: #ffffff;
+            text-shadow: 0 0 20px rgba(0,0,0,0.8);
+            line-height: 1;
+            transition: transform 0.1s;
+        }
+
+        .count-label {
+            font-size: 1.2rem;
+            color: rgba(255,255,255,0.8);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        /* 底部提示 */
+        .footer-msg {
+            text-align: center;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 10px;
+            font-size: 0.9rem;
+            opacity: 0.8;
+        }
+
+        /* 載入畫面 */
+        .loader-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #121212;
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            transition: opacity 0.5s;
+        }
+
+        .loader-bar {
+            width: 200px;
+            height: 6px;
+            background: #333;
+            margin-top: 20px;
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        .loader-progress {
+            width: 0%;
+            height: 100%;
+            background: #03dac6;
+            transition: width 0.3s;
+        }
+
+        /* 動畫效果 class */
+        .pulse {
+            transform: scale(1.3);
+            color: #03dac6 !important;
+        }
+    </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+</head>
+<body>
+
+    <div class="loader-screen" id="loaderScreen">
+        <div style="font-size: 2rem; font-weight: 800; color: #03dac6;">FITNESS AI</div>
+        <div style="margin-top:5px; color:#888;">開合跳計數器</div>
+        <div class="loader-bar">
+            <div class="loader-progress" id="loaderProgress"></div>
+        </div>
+        <div id="loaderText" style="margin-top: 15px; color: #666; font-size: 0.8rem;">正在初始化核心...</div>
+    </div>
+
+    <div class="camera-container">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <div class="ui-layer">
+        <div class="header">
+            <div class="title-badge">PROJECT OOOOO</div>
+            <div class="status-badge" id="poseStatus">未偵測到全身</div>
+        </div>
+
+        <div class="counter-container">
+            <div id="countDisplay">0</div>
+            <div class="count-label">Jumping Jacks</div>
+        </div>
+
+        <div class="footer-msg" id="instruction">請退後，確保全身都在畫面內</div>
+    </div>
+
+<script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const countDisplay = document.getElementById('countDisplay');
+    const poseStatus = document.getElementById('poseStatus');
+    const instruction = document.getElementById('instruction');
+    const loaderScreen = document.getElementById('loaderScreen');
+    const loaderProgress = document.getElementById('loaderProgress');
+    const loaderText = document.getElementById('loaderText');
+
+    let detector;
+    let count = 0;
+    let isJumping = false; // 狀態機：false=手放下(Down), true=手舉起(Up)
+    let modelReady = false;
+
+    // 關鍵點索引 (MoveNet)
+    // 5: left_shoulder, 6: right_shoulder
+    // 9: left_wrist, 10: right_wrist
+    // 15: left_ankle, 16: right_ankle
+
+    async function init() {
+        try {
+            updateLoader(10, "載入 TensorFlow 引擎...");
+            await tf.setBackend('webgl');
+            
+            updateLoader(40, "下載 PoseNet 模型 (MoveNet)...");
+            // 使用 MoveNet Lightning (輕量快速版)
+            const model = poseDetection.SupportedModels.MoveNet;
+            const detectorConfig = {
+                modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING
+            };
+            detector = await poseDetection.createDetector(model, detectorConfig);
+
+            updateLoader(80, "啟動攝影機...");
+            await setupCamera();
+            
+            updateLoader(100, "準備就緒");
+            modelReady = true;
+            
+            // 隱藏載入畫面
+            setTimeout(() => {
+                loaderScreen.style.opacity = '0';
+                setTimeout(() => loaderScreen.style.display = 'none', 500);
+            }, 800);
+
+            renderLoop();
+
+        } catch (error) {
+            console.error(error);
+            loaderText.innerText = "初始化失敗，請確保有網路連線以首次下載模型";
+            loaderText.style.color = "red";
+        }
+    }
+
+    function updateLoader(percent, text) {
+        loaderProgress.style.width = `${percent}%`;
+        loaderText.innerText = text;
+    }
+
+    async function setupCamera() {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: 'user',
+                width: { ideal: 640 },
+                height: { ideal: 480 }
+            },
+            audio: false
+        });
+        video.srcObject = stream;
+        
+        return new Promise((resolve) => {
+            video.onloadedmetadata = () => {
+                video.play();
+                resolve(video);
+            };
+        });
+    }
+
+    // === 核心循環 ===
+    async function renderLoop() {
+        if (!modelReady) return;
+
+        // 1. 調整 Canvas 尺寸
+        if (video.videoWidth > 0 && canvas.width !== video.videoWidth) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+        }
+
+        // 2. AI 估測姿態
+        const poses = await detector.estimatePoses(video);
+        
+        // 3. 繪圖與邏輯
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        if (poses && poses.length > 0) {
+            const pose = poses[0];
+            const keypoints = pose.keypoints;
+
+            // 繪製骨架
+            drawSkeleton(keypoints);
+            
+            // 執行計數邏輯
+            processLogic(keypoints);
+        }
+
+        requestAnimationFrame(renderLoop);
+    }
+
+    // === 計數邏輯 ===
+    function processLogic(keypoints) {
+        // 取得關鍵點 (如果信心度太低則視為 null)
+        const getPoint = (name) => {
+            const p = keypoints.find(k => k.name === name);
+            return (p && p.score > 0.3) ? p : null;
+        };
+
+        const leftShoulder = getPoint('left_shoulder');
+        const rightShoulder = getPoint('right_shoulder');
+        const leftWrist = getPoint('left_wrist');
+        const rightWrist = getPoint('right_wrist');
+        const leftAnkle = getPoint('left_ankle');
+        const rightAnkle = getPoint('right_ankle');
+
+        // 檢查是否全身入鏡 (以腳踝為準)
+        if (!leftAnkle || !rightAnkle) {
+            poseStatus.innerText = "⚠️ 看不到腳";
+            poseStatus.style.color = "#ff5555";
+            instruction.innerText = "請退後一點，讓我看到你的腳";
+            return;
+        } else {
+            poseStatus.innerText = "🟢 追蹤中";
+            poseStatus.style.color = "#03dac6";
+            instruction.innerText = "開始做開合跳！";
+        }
+
+        // 檢查手部 (若手超出畫面也不行)
+        if (!leftWrist || !rightWrist || !leftShoulder || !rightShoulder) return;
+
+        // --- 判定邏輯 ---
+        // Y 座標：0 是頂部，數值越大越下面
+        
+        // 判定「手舉起 (UP)」：手腕 Y < 肩膀 Y (因為手腕在肩膀上面)
+        const handsUp = (leftWrist.y < leftShoulder.y) && (rightWrist.y < rightShoulder.y);
+        
+        // 判定「手放下 (DOWN)」：手腕 Y > 肩膀 Y
+        const handsDown = (leftWrist.y > leftShoulder.y) && (rightWrist.y > rightShoulder.y);
+
+        // 狀態機轉換
+        if (!isJumping && handsUp) {
+            // 從放下變成舉起
+            isJumping = true; 
+            // 可以在這裡加一個「半次」的提示音
+        } else if (isJumping && handsDown) {
+            // 從舉起變成放下 -> 完成一次！
+            isJumping = false;
+            incrementCount();
+        }
+    }
+
+    function incrementCount() {
+        count++;
+        countDisplay.innerText = count;
+        
+        // 視覺特效
+        countDisplay.classList.add('pulse');
+        setTimeout(() => countDisplay.classList.remove('pulse'), 200);
+
+        // 震動回饋 (如果裝置支援)
+        if (navigator.vibrate) navigator.vibrate(200);
+
+        // 改變骨架顏色
+        document.body.style.backgroundColor = "#1a1a1a";
+        setTimeout(() => document.body.style.backgroundColor = "#000", 100);
+    }
+
+    // === 繪圖輔助 ===
+    function drawSkeleton(keypoints) {
+        // 定義連接線 (MoveNet 基本結構)
+        const connections = [
+            ['left_shoulder', 'right_shoulder'],
+            ['left_shoulder', 'left_elbow'], ['left_elbow', 'left_wrist'],
+            ['right_shoulder', 'right_elbow'], ['right_elbow', 'right_wrist'],
+            ['left_shoulder', 'left_hip'], ['right_shoulder', 'right_hip'],
+            ['left_hip', 'right_hip'],
+            ['left_hip', 'left_knee'], ['left_knee', 'left_ankle'],
+            ['right_hip', 'right_knee'], ['right_knee', 'right_ankle']
+        ];
+
+        ctx.lineWidth = 4;
+        // 根據狀態改變線條顏色
+        ctx.strokeStyle = isJumping ? '#ff00ff' : '#03dac6'; // 上跳時粉紅，下來時青色
+
+        connections.forEach(([p1Name, p2Name]) => {
+            const p1 = keypoints.find(k => k.name === p1Name);
+            const p2 = keypoints.find(k => k.name === p2Name);
+
+            if (p1 && p2 && p1.score > 0.3 && p2.score > 0.3) {
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+            }
+        });
+
+        // 畫關鍵點
+        keypoints.forEach(p => {
+            if (p.score > 0.3) {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 6, 0, 2 * Math.PI);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+            }
+        });
+    }
+
+    // 啟動
+    init();
+
+</script>
+</body>
+</html>
